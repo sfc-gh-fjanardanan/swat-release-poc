@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  SNOWFLAKE_ACCOUNT: ${{ vars.SNOWFLAKE_ACCOUNT }}
+  SNOWFLAKE_WAREHOUSE: USER_WH
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check_tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tagged commit must be on main
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+  deploy_uat:
+    needs: check_tag
+    runs-on: ubuntu-latest
+    environment: uat
+    env:
+      SNOWFLAKE_ROLE: SWAT_POC_UAT_DEPLOYER
+    steps:
+      - uses: actions/checkout@v4
+      - uses: snowflakedb/snowflake-actions@v3
+        with:
+          use-oidc: true
+      - name: Deploy tag to UAT and run
+        run: snow sql -x -f deploy/release.sql -D "tag=${GITHUB_REF_NAME}" -D "env=UAT"
+
+  deploy_prd:
+    needs: deploy_uat
+    runs-on: ubuntu-latest
+    environment: prd
+    env:
+      SNOWFLAKE_ROLE: SWAT_POC_PRD_DEPLOYER
+    steps:
+      - uses: actions/checkout@v4
+      - uses: snowflakedb/snowflake-actions@v3
+        with:
+          use-oidc: true
+      - name: Deploy tag to PRD and run
+        run: snow sql -x -f deploy/release.sql -D "tag=${GITHUB_REF_NAME}" -D "env=PRD"
